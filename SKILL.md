@@ -1,5 +1,5 @@
 ---
-name: liquid-glass-motion
+name: motion
 description: Creative web development skill for physics-based motion, glassmorphism, GLSL shaders, React Three Fiber, post-processing, particle systems, Framer Motion, and interactive 3D experiences. Use when building UI with liquid glass aesthetics, spring physics, frosted glass surfaces, cinematic interaction design, WebGL effects, or creative coding.
 ---
 
