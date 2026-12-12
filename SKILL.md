@@ -676,6 +676,66 @@ Use these as your design tokens:
 - Use FBOs to offload heavy computation to GPU
 - Consider ping-pong rendering to avoid rendering both scenes simultaneously during transitions
 
+### Keep the main thread free
+
+A scene can run at 120 fps on a laptop and still wreck the page's score. PageSpeed Insights runs Lighthouse on Google's servers, where WebGL is drawn in software, not on a GPU. There the main thread waits on the renderer, so a hero that costs nothing locally can add seconds of Total Blocking Time, and the mobile score (the one clients check, and the version Google indexes) drops to the 60s. Treat any WebGL that ships on a marketing or landing page this way:
+
+- **Render in a worker.** Call `canvas.transferControlToOffscreen()` on the page and hand the `OffscreenCanvas` to a module worker. Create the renderer, scene, camera and frame loop inside the worker.
+- **Never load three.js on the page.** Only the worker imports it. The page bundle holds a tiny bootstrap: the canvas, the worker, and listeners that forward resize, pointer, scroll, visibility and reduced-motion changes with `postMessage`.
+- **Fetch and decode textures in the worker.** `TextureLoader` needs the DOM and fails there; use `ImageBitmapLoader` (or `fetch` plus `createImageBitmap`). Set flipping at decode time (`imageOrientation: 'flipY'`), because `texture.flipY` does nothing for an `ImageBitmap`.
+- **Plain three.js in the worker, not R3F.** React Three Fiber would put React into the worker too. Use R3F for app-like 3D where the page is not judged on PageSpeed, and plain three.js for heroes and backgrounds on pages that need to rank.
+- **Fallback.** If `transferControlToOffscreen` is missing, show a static poster frame, or lazy-load the main-thread version after the page is idle. Do not import it eagerly.
+
+```js
+// page: a few lines, no three.js
+const canvas = document.querySelector('#hero-gl');
+if ('transferControlToOffscreen' in canvas) {
+  const offscreen = canvas.transferControlToOffscreen();
+  const worker = new Worker(new URL('./hero.worker.js', import.meta.url), { type: 'module' });
+  const send = (msg, transfer) => worker.postMessage(msg, transfer);
+  const { width, height } = canvas.getBoundingClientRect();
+  send({ type: 'init', canvas: offscreen, width, height, dpr: Math.min(devicePixelRatio, 2),
+         reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }, [offscreen]);
+  new ResizeObserver(([e]) => send({ type: 'resize', width: e.contentRect.width, height: e.contentRect.height })).observe(canvas);
+  addEventListener('pointermove', (e) => send({ type: 'pointer', x: e.clientX / innerWidth, y: e.clientY / innerHeight }), { passive: true });
+  document.addEventListener('visibilitychange', () => send({ type: 'visible', value: !document.hidden }));
+} else {
+  canvas.replaceWith(Object.assign(new Image(), { src: '/hero-poster.webp', alt: '' }));
+}
+```
+
+```js
+// hero.worker.js: everything heavy lives here
+import * as THREE from 'three';
+let renderer, scene, camera, running = true;
+const tick = self.requestAnimationFrame?.bind(self) ?? ((fn) => setTimeout(() => fn(performance.now()), 16));
+
+self.onmessage = async ({ data }) => {
+  if (data.type === 'init') {
+    renderer = new THREE.WebGLRenderer({ canvas: data.canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(data.dpr);
+    renderer.setSize(data.width, data.height, false); // false: an OffscreenCanvas has no style to update
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(45, data.width / data.height, 0.1, 100);
+    const loader = new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY' });
+    const texture = new THREE.Texture(await loader.loadAsync('/textures/hero.webp'));
+    texture.needsUpdate = true;
+    // ...build meshes and materials with `texture`...
+    if (data.reducedMotion) { renderer.render(scene, camera); return; } // one still frame
+    const loop = (t) => { if (running) renderer.render(scene, camera); tick(loop); };
+    tick(loop);
+  } else if (data.type === 'resize') {
+    renderer.setSize(data.width, data.height, false);
+    camera.aspect = data.width / data.height;
+    camera.updateProjectionMatrix();
+  } else if (data.type === 'visible') {
+    running = data.value;
+  } // 'pointer': write into a uniform
+};
+```
+
+Measure before and after on **mobile** PageSpeed Insights, not only local Lighthouse, and record Total Blocking Time and the score. Done well, blocking time drops to almost nothing and the scene looks exactly the same.
+
 ## 19. Workflow
 
 How to approach building a creative web effect:
@@ -699,3 +759,4 @@ Do not:
 - Apply chromatic aberration uniformly across the viewport
 - Use bold (600+) font weights on glass surfaces
 - Skip the overshoot — springs without overshoot feel dead
+- Ship three.js or R3F on the main thread of a page that has to rank, or judge its speed from a laptop Lighthouse run instead of mobile PageSpeed

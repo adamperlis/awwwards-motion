@@ -19,6 +19,7 @@ npx skills add adamperlis/awwwards-motion
 - **Post-processing** — Halftone, pixelation, ASCII, CMYK, threshold matrices, trompe l'oeil effects
 - **Framer Motion** — Layout animations, shared layout, AnimatePresence, Reorder
 - **Scroll-driven effects** — GSAP ScrollTrigger, parallax, shader-based reveals
+- **Main-thread-free WebGL** — scenes rendered in a worker on an OffscreenCanvas, so heavy heroes still score well on mobile PageSpeed
 - **Page transitions** — WebGL dissolves, fluid simulations, SVG mask reveals
 
 ## Inspired by
